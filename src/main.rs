@@ -125,7 +125,7 @@ fn main() {
                 binding: 0,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
                     // This is the size of a single element in the buffer.
                     min_binding_size: Some(NonZeroU64::new(4).unwrap()),
                     has_dynamic_offset: false,
