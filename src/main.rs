@@ -82,32 +82,34 @@ fn main() {
     // If you want to load shaders differently, you can construct the ShaderModuleDescriptor manually.
     let module = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
 
+    let arguments_bytes = bytemuck::cast_slice(&arguments);
+    let input_size: u64 = arguments_bytes.len().try_into().unwrap();
+    let min_offset_alignment = device.limits().min_storage_buffer_offset_alignment;
+    let output_start = input_size.next_multiple_of(min_offset_alignment.into());
+    let output_end = output_start + input_size;
+
+    let mut data = arguments_bytes.to_vec();
+    data.resize(output_end.try_into().unwrap(), 0);
+
     // Create a buffer with the data we want to process on the GPU.
     //
     // `create_buffer_init` is a utility provided by `wgpu::util::DeviceExt` which simplifies creating
     // a buffer with some initial data.
     //
     // We use the `bytemuck` crate to cast the slice of f32 to a &[u8] to be uploaded to the GPU.
-    let input_data_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let data_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None,
-        contents: bytemuck::cast_slice(&arguments),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-
-    // Now we create a buffer to store the output data.
-    let output_data_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: input_data_buffer.size(),
+        contents: &data,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
     });
+    dbg!(data_buffer.size());
 
     // Finally we create a buffer which can be read by the CPU. This buffer is how we will read
     // the data. We need to use a separate buffer because we need to have a usage of `MAP_READ`,
     // and that usage can only be used with `COPY_DST`.
     let download_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: input_data_buffer.size(),
+        size: input_size,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -155,11 +157,11 @@ fn main() {
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: input_data_buffer.as_entire_binding(),
+                resource: data_buffer.slice(dbg!(0..input_size)).into(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: output_data_buffer.as_entire_binding(),
+                resource: data_buffer.slice(dbg!(output_start..output_end)).into(),
             },
         ],
     });
@@ -211,13 +213,7 @@ fn main() {
 
     // We add a copy operation to the encoder. This will copy the data from the output buffer on the
     // GPU to the download buffer on the CPU.
-    encoder.copy_buffer_to_buffer(
-        &output_data_buffer,
-        0,
-        &download_buffer,
-        0,
-        output_data_buffer.size(),
-    );
+    encoder.copy_buffer_to_buffer(&data_buffer, output_start, &download_buffer, 0, input_size);
 
     // We finish the encoder, giving us a fully recorded command buffer.
     let command_buffer = encoder.finish();
